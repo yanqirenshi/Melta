@@ -138,6 +138,9 @@
       "items": {
         "$ref": "#/$defs/tocNode"
       }
+    },
+    "edition": {
+      "$ref": "#/$defs/edition"
     }
   },
   "required": [
@@ -190,6 +193,55 @@
         "title",
         "file",
         "children"
+      ]
+    },
+    "edition": {
+      "type": "object",
+      "description": "この版の情報。original（OCR の結果から作る原本）には無く、original を元に直した版にある。どの版を元に、だれが、いつ作ったかと、元の版から消した ID を持つ。知らないプロパティは許します。後工程が要素に情報を足して別の JSON にできるようにするためです（additionalProperties は false にしません）。",
+      "properties": {
+        "name": {
+          "description": "版の名前。structure/ の下のフォルダの名前と同じ（例: 01_ocr-fix）。",
+          "type": "string",
+          "minLength": 1
+        },
+        "base": {
+          "description": "元にした版の名前（例: original）。要素の origin.edition は、この版を指す。",
+          "type": "string",
+          "minLength": 1
+        },
+        "editor": {
+          "description": "版を作った作業の名前。英小文字・数字・ハイフンで書く（ハイフン以外を 1 文字以上）。",
+          "type": "string",
+          "pattern": "^[a-z0-9-]*[a-z0-9][a-z0-9-]*$"
+        },
+        "created_at": {
+          "description": "版を作った日時（タイムゾーンつき。例: 2026-11-24T16:36:59+09:00）。",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$"
+        },
+        "retired_ids": {
+          "description": "元の版にあって、この版では消した要素の ID の一覧（無ければ空）。版から次の版を作るときは引き継ぐ。",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "description": "消した要素の ID。",
+            "type": "string"
+          }
+        },
+        "retired_notes": {
+          "description": "消した理由。キーは retired_ids にある ID、値は理由の文。次の版には引き継がない。",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "base",
+        "editor",
+        "created_at",
+        "retired_ids"
       ]
     }
   }

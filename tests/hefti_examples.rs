@@ -8,8 +8,11 @@
 //! - `valid/<本の名前>/` … それぞれを `<出力フォルダ>/structure/original/` に写すと、check が通る
 //! - `invalid/index/<違反>.json` … `valid/sized_book` の `index.json` と入れ替えると、check が拒否する
 //! - `invalid/part/<違反>.json` … `valid/sized_book` の分けたファイルの 1 つと入れ替えると、check が拒否する
+//! - `editions/<本の名前>/<版>/` … 本のフォルダを `<出力フォルダ>/structure/` に写すと、original を含むすべての版で check が通る
 //!
 //! invalid の見本は、Hefti の `scripts/build-invalid.mjs` が `sized_book` を 1 か所だけ壊して作ったもの。
+//! Hefti 2.2.0 で増えた版の違反（edition・origin・note・notes）も、`sized_book` に正しい edition や origin を
+//! 足してから 1 か所だけ壊したもので、`examples/editions/` からは作られていない。入れ替え先の決め方も同じ。
 //! part の見本をどのファイルと入れ替えるかは、build-invalid.mjs と同じ決め方で求める（`part_target`）。
 //!
 //! 件数は決め打ちにせず、フォルダの中を数えて回す。0 件なら失敗させる（見本の置き忘れを見逃さないため）。
@@ -261,5 +264,117 @@ fn hefti_valid_examples_include_readme_books() {
         "merged_table_book",
     ] {
         assert!(names.iter().any(|n| n == want), "Hefti の正しい見本 {want} が置かれていない: {names:?}");
+    }
+}
+
+// ------------------------------------------------------------ 版の見本（Hefti 2.2.0）
+
+/// `examples/editions/<本>/` を一時フォルダの `<出力フォルダ>/structure/` に写し、その下の版の名前（名前の順）と出力フォルダを返す。
+fn copy_editions_book(book: &Path) -> (tempfile::TempDir, PathBuf, Vec<String>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("book");
+    copy_dir(book, &out.join("structure"));
+    let editions: Vec<String> = list(book, true).iter().map(|p| name_of(p)).collect();
+    (tmp, out, editions)
+}
+
+#[test]
+fn hefti_edition_examples_pass_check() {
+    // Hefti の README: 「examples/valid/ と examples/editions/ がすべて通る」
+    let books = list(&examples_dir().join("editions"), true);
+    let mut failed = Vec::new();
+    let mut count = 0;
+    for book in &books {
+        let (_tmp, out, editions) = copy_editions_book(book);
+        assert!(
+            editions.iter().any(|e| e == "original"),
+            "editions/{} に original がありません: {editions:?}",
+            name_of(book)
+        );
+        assert!(
+            editions.iter().any(|e| e != "original"),
+            "editions/{} に、original のほかの版がありません: {editions:?}",
+            name_of(book)
+        );
+        for e in &editions {
+            count += 1;
+            let o = Command::new(melta_bin()).arg("check").arg(&out).arg(e).output().expect("melta を起動できない");
+            if !o.status.success() {
+                failed.push(format!(
+                    "editions/{}/{e}（終了コード {:?}）
+{}{}",
+                    name_of(book),
+                    o.status.code(),
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                ));
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "Hefti の版の見本 {count} 版のうち {} 版を、check が拒否した:
+
+{}",
+        failed.len(),
+        failed.join("
+")
+    );
+}
+
+#[test]
+fn hefti_edition_examples_chain_their_bases() {
+    // 見本の前提の確かめ（テスト自体の誤りを防ぐ）: original 以外の版は edition を持ち、
+    // name がフォルダ名と同じで、base が同じ本の中の版を指す。
+    // README のとおり、original は examples/valid/ の同じ名前の本と同じ中身。
+    for book in &list(&examples_dir().join("editions"), true) {
+        let names: Vec<String> = list(book, true).iter().map(|p| name_of(p)).collect();
+        for e in &names {
+            let index = read_json(&book.join(e).join("index.json"));
+            if e == "original" {
+                assert!(index.get("edition").is_none(), "editions/{}/original に edition がある", name_of(book));
+                let valid = examples_dir().join("valid").join(name_of(book));
+                if valid.is_dir() {
+                    for f in list(&valid, false) {
+                        assert_eq!(
+                            read_json(&book.join(e).join(name_of(&f))),
+                            read_json(&f),
+                            "editions/{}/original/{} が、valid/{} と違う",
+                            name_of(book),
+                            name_of(&f),
+                            name_of(book)
+                        );
+                    }
+                }
+                continue;
+            }
+            let ed = &index["edition"];
+            assert_eq!(ed["name"], e.as_str(), "editions/{}/{e} の edition.name がフォルダ名と違う", name_of(book));
+            let base = ed["base"].as_str().unwrap_or_else(|| panic!("editions/{}/{e} に edition.base が無い", name_of(book)));
+            assert!(names.iter().any(|n| n == base), "editions/{}/{e} の base {base} が、同じ本の中に無い", name_of(book));
+        }
+    }
+}
+
+#[test]
+fn hefti_edition_examples_diff_with_melta() {
+    // 版の見本は Melta で作ったもの。Melta の diff で、隣り合う版を比べられる（エラーにならず、違いが出る）
+    for book in &list(&examples_dir().join("editions"), true) {
+        let (_tmp, out, editions) = copy_editions_book(book);
+        for e in editions.iter().filter(|e| *e != "original") {
+            let base = read_json(&out.join("structure").join(e).join("index.json"))["edition"]["base"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let o = Command::new(melta_bin()).arg("diff").arg(&out).arg(&base).arg(e).output().expect("melta を起動できない");
+            assert!(
+                o.status.success(),
+                "editions/{}: melta diff {base} {e} が失敗した
+{}",
+                name_of(book),
+                String::from_utf8_lossy(&o.stderr)
+            );
+            assert!(!o.stdout.is_empty(), "editions/{}: melta diff {base} {e} に違いが出ていない", name_of(book));
+        }
     }
 }
