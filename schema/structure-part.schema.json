@@ -351,7 +351,7 @@
         },
         "text": {
           "type": "array",
-          "description": "図の中に書かれている文字（OCR の結果）。",
+          "description": "図の中に書かれている文字。スキャンした本では、OCR の結果。",
           "items": {
             "description": "図の中の 1 まとまりの文字。",
             "type": "string"
@@ -446,7 +446,7 @@
             "null"
           ],
           "minimum": 0,
-          "description": "OCR が数えた行数。分からないときは null。セルの位置から求めた大きさと違うことがある。"
+          "description": "元のデータが示す行数（スキャンした本では、OCR が数えた行数）。分からないときは null。セルの位置から求めた大きさと違うことがある。"
         },
         "n_col": {
           "type": [
@@ -454,7 +454,7 @@
             "null"
           ],
           "minimum": 0,
-          "description": "OCR が数えた列数。分からないときは null。"
+          "description": "元のデータが示す列数（スキャンした本では、OCR が数えた列数）。分からないときは null。"
         },
         "cells": {
           "type": "array",
