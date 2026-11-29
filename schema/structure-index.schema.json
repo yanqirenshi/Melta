@@ -15,14 +15,14 @@
     },
     "source": {
       "type": "object",
-      "description": "元になった book.json の情報。知らないプロパティは許します。後工程が要素に情報を足して別の JSON にできるようにするためです（additionalProperties は false にしません）。",
+      "description": "原本の元になったデータの情報。知らないプロパティは許します。後工程が要素に情報を足して別の JSON にできるようにするためです（additionalProperties は false にしません）。",
       "properties": {
         "book": {
-          "description": "元になったファイル名（book.json）。",
+          "description": "元になったファイルの名前。原本を作る道具が決める（Tyggja は book.json）。",
           "type": "string"
         },
         "sha256": {
-          "description": "structure を作ったときの book.json の SHA-256（16 進 64 文字）。今の book.json と比べて、手直しが反映されているかを確かめる。",
+          "description": "原本を作ったときの、元になったファイル（source.book）の SHA-256（16 進 64 文字）。今のファイルと比べて、原本を作った後に元のデータが変わっていないかを確かめる。",
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         }
@@ -45,7 +45,7 @@
         "description": "ページ 1 つ。知らないプロパティは許します。後工程が要素に情報を足して別の JSON にできるようにするためです（additionalProperties は false にしません）。",
         "properties": {
           "id": {
-            "description": "ページ ID。p<PDF のページ番号>_<見開きの何番目か>（例: p006_1）。body の source はこの ID を使う。",
+            "description": "ページ ID。p<番号>_<番号>（例: p006_1）。スキャンした本では、p<PDF のページ番号>_<見開きの何番目か>。ページを持たない元データでは、原本を作る道具が区切りを決めて番号を振る。body の source はこの ID を使う。",
             "type": "string",
             "pattern": "^p[0-9]+_[0-9]+$"
           },
