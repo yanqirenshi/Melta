@@ -129,12 +129,24 @@
         "text": {
           "description": "センテンスの本文。文末の記号（。！？）のほか、区切りの後ろの空白や改行を末尾に含むことがある。",
           "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/origin"
+        },
+        "note": {
+          "description": "このセンテンスを元の版から直した理由。origin があるときだけ付く。空の文字列でもよい。",
+          "type": "string"
         }
       },
       "required": [
         "id",
         "text"
-      ]
+      ],
+      "dependentRequired": {
+        "note": [
+          "origin"
+        ]
+      }
     },
     "section": {
       "type": "object",
@@ -347,6 +359,19 @@
         },
         "source": {
           "$ref": "#/$defs/source"
+        },
+        "origin": {
+          "$ref": "#/$defs/figureOrigin"
+        },
+        "notes": {
+          "description": "図の中の文字ごとの、直した理由。キーは text の何番目か（0 から）、値は理由の文。origin があるときだけ付く。",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -355,7 +380,12 @@
         "src",
         "text",
         "source"
-      ]
+      ],
+      "dependentRequired": {
+        "notes": [
+          "origin"
+        ]
+      }
     },
     "caption": {
       "type": "object",
@@ -376,6 +406,13 @@
         },
         "source": {
           "$ref": "#/$defs/source"
+        },
+        "origin": {
+          "$ref": "#/$defs/origin"
+        },
+        "note": {
+          "description": "この図表の説明を元の版から直した理由。origin があるときだけ付く。空の文字列でもよい。",
+          "type": "string"
         }
       },
       "required": [
@@ -383,7 +420,12 @@
         "id",
         "text",
         "source"
-      ]
+      ],
+      "dependentRequired": {
+        "note": [
+          "origin"
+        ]
+      }
     },
     "table": {
       "type": "object",
@@ -444,6 +486,13 @@
               "text": {
                 "description": "セルの本文。",
                 "type": "string"
+              },
+              "origin": {
+                "$ref": "#/$defs/origin"
+              },
+              "note": {
+                "description": "このセルを元の版から直した理由。origin があるときだけ付く。空の文字列でもよい。",
+                "type": "string"
               }
             },
             "required": [
@@ -452,7 +501,12 @@
               "row_span",
               "col_span",
               "text"
-            ]
+            ],
+            "dependentRequired": {
+              "note": [
+                "origin"
+              ]
+            }
           }
         },
         "source": {
@@ -486,6 +540,64 @@
         {
           "$ref": "#/$defs/table"
         }
+      ]
+    },
+    "origin": {
+      "type": "object",
+      "description": "この要素が、元の版のどの要素から来たか。edition は元の版の名前、ids は元の要素の ID（足した文は空）、text は元の本文（足した文では付けない）。知らないプロパティは許します。後工程が要素に情報を足して別の JSON にできるようにするためです（additionalProperties は false にしません）。",
+      "properties": {
+        "edition": {
+          "description": "元の版の名前（index.json の edition.base と同じ）。",
+          "type": "string",
+          "minLength": 1
+        },
+        "ids": {
+          "description": "元の版の要素の ID の一覧。足した文は空。分けた文は、元の文の ID を持つ。表のセルでは、表の ID。",
+          "type": "array",
+          "items": {
+            "description": "元の版の要素の ID。",
+            "type": "string"
+          }
+        },
+        "text": {
+          "description": "元の版の本文。足した文では付けない。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "edition",
+        "ids"
+      ]
+    },
+    "figureOrigin": {
+      "type": "object",
+      "description": "図が、元の版のどの図から来たか。origin と同じ形だが、図の text が配列なので、text も文字列の配列になる。知らないプロパティは許します。後工程が要素に情報を足して別の JSON にできるようにするためです（additionalProperties は false にしません）。",
+      "properties": {
+        "edition": {
+          "description": "元の版の名前（index.json の edition.base と同じ）。",
+          "type": "string",
+          "minLength": 1
+        },
+        "ids": {
+          "description": "元の版の図の ID の一覧。",
+          "type": "array",
+          "items": {
+            "description": "元の版の要素の ID。",
+            "type": "string"
+          }
+        },
+        "text": {
+          "description": "元の版の図の中の文字（図の text と同じ、文字列の配列）。",
+          "type": "array",
+          "items": {
+            "description": "図の中の 1 まとまりの文字。",
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "edition",
+        "ids"
       ]
     }
   }

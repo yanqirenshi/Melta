@@ -53,6 +53,94 @@ fn edited_edition_passes() {
     b.check_ok(&e);
 }
 
+/// JSON の中で、note か notes を持つのに origin が無いオブジェクトの場所を集める。
+fn notes_without_origin(v: &Value, path: &str, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            if (m.contains_key("note") || m.contains_key("notes")) && !m.contains_key("origin") {
+                out.push(format!("{path}（id {}）", m.get("id").unwrap_or(&Value::Null)));
+            }
+            for (k, x) in m {
+                notes_without_origin(x, &format!("{path}/{k}"), out);
+            }
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                notes_without_origin(x, &format!("{path}/{i}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 版の中に、note・notes があるのに origin が無い要素が無いことを確かめる（Hefti 2.2.0 の dependentRequired）。
+fn assert_notes_have_origin(b: &Book, e: &str) {
+    let mut bad = Vec::new();
+    for (file, v) in b.parts(e) {
+        notes_without_origin(&v, &file, &mut bad);
+    }
+    assert!(bad.is_empty(), "版 {e} に、note・notes があるのに origin が無い要素がある:\n{}", bad.join("\n"));
+}
+
+#[test]
+fn every_kind_of_edit_passes_check_with_hefti_2_2_schema() {
+    // Melta が書く版が、Hefti 2.2.0 のスキーマ（edition・origin・note・notes）を通ることを、
+    // 直す・足す・分ける・消す（理由あり・なし）、表のセル、図、キャプション、版から次の版、を一通り行って確かめる。
+    // 1 つずつ check して、どの編集で通らなくなったかが分かるようにする。
+    let (b, e) = setup();
+    let steps: Vec<Vec<&str>> = vec![
+        vec!["set-text", "p2.2", "--text", "二番目の文は日本語です。", "--note", "「曰」を「日」に修正"],
+        vec!["set-text", "p2.1", "--text", "最初の文。"],
+        vec!["insert", "--after", "p2.1", "--text", "足した文。", "--note", "脱落"],
+        vec!["insert", "--first-in", "p4", "--text", "先頭に足した文。"],
+        vec!["split", "l1.1.1", "--text", "一つ目の", "--text", "項目です。", "--note", "区切りの誤り"],
+        vec!["split", "p6.2", "--text", "行は", "--text", "二十五あります。"],
+        vec!["delete", "p2.3", "--note", "重複"],
+        vec!["delete", "p5.2"],
+        vec!["set-text", "t1", "--cell", "1,0", "--text", "みかん", "--note", "誤認識"],
+        vec!["set-text", "t2", "--cell", "10,1", "--text", "100"],
+        vec!["set-text", "f1", "--index", "0", "--text", "図の中の文字", "--note", "「宇」を「字」に修正"],
+        vec!["set-text", "f2", "--index", "3", "--text", "出力"],
+        vec!["set-text", "c1", "--text", "図1 テストの図（改）", "--note", "用語"],
+        vec!["set-text", "c2", "--text", "表1 直した説明"],
+        vec!["set-text", "p7.1", "--text", "引用符 \" と \\ を含む文。", "--note", "記号"],
+    ];
+    for step in &steps {
+        let mut args = vec![step[0], e.as_str()];
+        args.extend(&step[1..]);
+        b.run(step[0], &args[1..]).ok();
+        let r = b.run("check", [e.as_str()]);
+        assert!(r.success(), "{step:?} の後の版 {e} を、check が拒否した\n{}{}", r.stdout, r.stderr);
+    }
+    assert_notes_have_origin(&b, &e);
+    assert!(!b.index(&e)["edition"]["retired_notes"].is_null(), "理由を付けて消したのに retired_notes が無い");
+
+    // 版から次の版。前の版で直した・足した要素を、さらに直す
+    let e2 = b.new_edition(&e, "next");
+    b.check_ok(&e2);
+    let steps2: Vec<Vec<&str>> = vec![
+        vec!["set-text", "p2.2", "--text", "二番目の文は、日本語です。", "--note", "読点"],
+        vec!["set-text", "p2.4", "--text", "足した文を直した。"],
+        vec!["delete", "p2.1", "--note", "不要"],
+        vec!["set-text", "t1", "--cell", "1,0", "--text", "蜜柑", "--note", "表記"],
+        vec!["set-text", "f1", "--index", "1", "--text", "矢印（右）", "--note", "補った"],
+        vec!["set-text", "c1", "--text", "図1 テストの図（再）"],
+        vec!["insert", "--after", "p2.2", "--text", "次の版で足した文。", "--note", "補足"],
+    ];
+    for step in &steps2 {
+        let mut args = vec![step[0], e2.as_str()];
+        args.extend(&step[1..]);
+        b.run(step[0], &args[1..]).ok();
+        let r = b.run("check", [e2.as_str()]);
+        assert!(r.success(), "{step:?} の後の版 {e2} を、check が拒否した\n{}{}", r.stdout, r.stderr);
+    }
+    assert_notes_have_origin(&b, &e2);
+    assert_eq!(b.get(&e2, "p2.2")["origin"]["edition"], e.as_str(), "次の版の origin は、元にした版を指す");
+    // 前の版も original も、変わらず通る
+    b.check_ok(&e);
+    b.check_ok(ORIGINAL);
+}
+
 #[test]
 fn unknown_properties_are_allowed() {
     // スキーマは知らないプロパティを許す
@@ -78,7 +166,7 @@ fn detects_schema_violation_in_part() {
     edit_part(&b, &e, "002_s1.json", |v| {
         s1_children(v)[0]["sentences"][0].as_object_mut().unwrap().remove("text");
     });
-    b.check_fails(&e, "センテンスに text が無い");
+    b.check_fails_because(&e, "センテンスに text が無い", "[スキーマ] 002_s1.json");
 }
 
 #[test]
@@ -87,14 +175,14 @@ fn detects_bad_sentence_id_pattern() {
     edit_part(&b, &e, "002_s1.json", |v| {
         s1_children(v)[0]["sentences"][0]["id"] = json!("x2.1");
     });
-    b.check_fails(&e, "センテンスの ID の形が違う");
+    b.check_fails_because(&e, "センテンスの ID の形が違う", "[スキーマ] 002_s1.json");
 }
 
 #[test]
 fn detects_schema_violation_in_index() {
     let (b, e) = setup();
     edit_index(&b, &e, |v| v["version"] = json!(3));
-    b.check_fails(&e, "index.json の version が 2 でない");
+    b.check_fails_because(&e, "index.json の version が 2 でない", "[スキーマ] index.json");
 }
 
 #[test]
@@ -102,7 +190,7 @@ fn detects_broken_json() {
     let (b, e) = setup();
     let p = b.edition(&e).join("003_s1.1.json");
     std::fs::write(&p, "{ \"version\": 2, ").unwrap();
-    b.check_fails(&e, "JSON として読めない");
+    b.check_fails_because(&e, "JSON として読めない", "[JSON]");
 }
 
 #[test]
@@ -178,7 +266,7 @@ fn detects_duplicate_sentence_id_across_files() {
     edit_part(&b, &e, "005_s2.json", |v| {
         s1_children(v)[0]["sentences"][0]["id"] = json!("p2.1");
     });
-    b.check_fails(&e, "別のファイルのセンテンスと ID が重複");
+    b.check_fails_because(&e, "別のファイルのセンテンスと ID が重複", "[ID] p2.1");
 }
 
 #[test]
@@ -187,7 +275,7 @@ fn detects_duplicate_id_in_same_paragraph() {
     edit_part(&b, &e, "002_s1.json", |v| {
         s1_children(v)[0]["sentences"][1]["id"] = json!("p2.1");
     });
-    b.check_fails(&e, "同じパラグラフでセンテンスの ID が重複");
+    b.check_fails_because(&e, "同じパラグラフでセンテンスの ID が重複", "[ID] p2.1");
 }
 
 #[test]
@@ -196,7 +284,7 @@ fn detects_duplicate_element_id() {
     edit_part(&b, &e, "004_s1.2.json", |v| {
         s1_children(v)[1]["id"] = json!("c1"); // c2 → c1（002_s1.json にある）
     });
-    b.check_fails(&e, "キャプションの ID が重複");
+    b.check_fails_because(&e, "キャプションの ID が重複", "[ID] c1");
 }
 
 // ------------------------------------------------------------ 3. section_ref の先
@@ -209,14 +297,14 @@ fn detects_section_ref_to_missing_file() {
         let r = s1_children(v).iter_mut().find(|c| c["id"] == "s1.1").unwrap();
         r["file"] = json!("099_s1.1.json");
     });
-    b.check_fails(&e, "section_ref の先のファイルが無い");
+    b.check_fails_because(&e, "section_ref の先のファイルが無い", "[section_ref]");
 }
 
 #[test]
 fn detects_missing_referenced_file() {
     let (b, e) = setup();
     std::fs::remove_file(b.edition(&e).join("003_s1.1.json")).unwrap();
-    b.check_fails(&e, "section_ref の先のファイルを消した");
+    b.check_fails_because(&e, "section_ref の先のファイルを消した", "[section_ref]");
 }
 
 // ------------------------------------------------------------ 4. files・toc と実際のファイル
@@ -229,7 +317,7 @@ fn detects_file_missing_from_index_files() {
         let files = v["files"].as_array_mut().unwrap();
         files.retain(|f| f["file"] != "005_s2.json");
     });
-    b.check_fails(&e, "005_s2.json が files に無い");
+    b.check_fails_because(&e, "005_s2.json が files に無い", "[files] 005_s2.json");
 }
 
 #[test]
@@ -239,7 +327,7 @@ fn detects_index_files_entry_without_file() {
     edit_index(&b, &e, |v| {
         v["files"].as_array_mut().unwrap().push(json!({"file": "006_s3.json", "id": "s3", "chars": 1, "json_chars": 1}));
     });
-    b.check_fails(&e, "files にある 006_s3.json が無い");
+    b.check_fails_because(&e, "files にある 006_s3.json が無い", "[files]");
 }
 
 #[test]
@@ -249,7 +337,7 @@ fn detects_stray_part_file() {
     let mut v = b.part(&e, "005_s2.json");
     v["file"] = json!("006_s2.json");
     b.write_part(&e, "006_s2.json", &v);
-    b.check_fails(&e, "files に無い 006_s2.json がある");
+    b.check_fails_because(&e, "files に無い 006_s2.json がある", "[files] 006_s2.json");
 }
 
 #[test]
@@ -259,7 +347,7 @@ fn detects_toc_mismatch() {
         // s1.2 の子の s1.2.1 を目次から消す
         v["toc"][0]["children"][1]["children"] = json!([]);
     });
-    b.check_fails(&e, "toc に s1.2.1 が無い");
+    b.check_fails_because(&e, "toc に s1.2.1 が無い", "[toc]");
 }
 
 #[test]
@@ -268,14 +356,14 @@ fn detects_toc_file_mismatch() {
     edit_index(&b, &e, |v| {
         v["toc"][0]["children"][0]["file"] = json!("004_s1.2.json"); // s1.1 は 003_s1.1.json
     });
-    b.check_fails(&e, "toc の file が実際と違う");
+    b.check_fails_because(&e, "toc の file が実際と違う", "[toc]");
 }
 
 #[test]
 fn detects_part_file_name_mismatch() {
     let (b, e) = setup();
     edit_part(&b, &e, "003_s1.1.json", |v| v["file"] = json!("009_s1.1.json"));
-    b.check_fails(&e, "ファイルの中の file がファイル名と違う");
+    b.check_fails_because(&e, "ファイルの中の file がファイル名と違う", "[files] 003_s1.1.json");
 }
 
 // ------------------------------------------------------------ 5. retired_ids
@@ -285,17 +373,17 @@ fn detects_retired_id_still_present() {
     // 約束 7
     let (b, e) = setup();
     edit_index(&b, &e, |v| v["edition"]["retired_ids"] = json!(["p2.1"]));
-    b.check_fails(&e, "retired_ids の p2.1 が版に残っている");
+    b.check_fails_because(&e, "retired_ids の p2.1 が版に残っている", "[retired_ids]");
 }
 
 #[test]
 fn detects_malformed_retired_ids() {
     // retired_ids は「消した ID の一覧」（配列）。配列でなければ、問題として出す。
     // 文字列 "p2.1" の p2.1 は版に残っているので、見逃すと約束 5（retired_ids の ID が残っていない）も確かめられない。
-    // edition の形を check が確かめるかは、仕様に書かれていない（確認したい点）。
+    // check は edition の形も確かめる（決まったこと）。スキーマ（2.2.0）でも拒否されるが、ここでは check 自身の [edition] を見る。
     let (b, e) = setup();
     edit_index(&b, &e, |v| v["edition"]["retired_ids"] = json!("p2.1"));
-    b.check_fails(&e, "retired_ids が配列でなく文字列");
+    b.check_fails_because(&e, "retired_ids が配列でなく文字列", "[edition]");
 }
 
 /// edition を壊す方法の一覧（理由, 壊し方）。
@@ -350,7 +438,7 @@ fn detects_malformed_edition() {
     for (why, f) in edition_breakers() {
         let (b, e) = setup();
         edit_index(&b, &e, f);
-        b.check_fails(&e, why);
+        b.check_fails_because(&e, why, "[edition]");
     }
 }
 
@@ -432,6 +520,41 @@ fn figure_notes_well_formed_passes() {
     b.check_ok(&e);
 }
 
+/// 図に、正しい形の origin（Melta が書くのと同じ形）を付ける。
+/// Hefti 2.2.0 のスキーマは「notes があれば origin が必須」（dependentRequired）なので、
+/// notes を手で書くテストは、先に origin を付けておく。付けないと、スキーマで先に落ちて、
+/// notes そのものの問題を check が見つけたかどうかを確かめられない。
+fn with_figure_origin(f: &mut Value) {
+    let id = f["id"].as_str().unwrap().to_string();
+    f["origin"] = json!({"edition": ORIGINAL, "ids": [id], "text": f["text"].clone()});
+}
+
+/// 図の notes のテストで、check 自身の notes の確かめ（[notes]）で落ちたことを確かめる。
+/// スキーマの問題は、図の要素の oneOf に合わないとしか出ず、理由（notes の形か、origin の不足か）を区別できない。
+/// origin の不足で落ちていないことは、figure_with_origin_and_no_notes_passes（origin だけなら通る）で確かめる。
+fn check_fails_for_notes(b: &Book, e: &str, why: &str) {
+    b.check_fails_because(e, why, "[notes]");
+}
+
+#[test]
+fn figure_with_origin_and_no_notes_passes() {
+    // notes のテストの前提: 手で付けた origin だけなら通る
+    let (b, e) = setup();
+    edit_part(&b, &e, "005_s2.json", |v| with_figure_origin(f2(v)));
+    edit_part(&b, &e, "002_s1.json", |v| {
+        with_figure_origin(s1_children(v).iter_mut().find(|c| c["id"] == "f1").unwrap())
+    });
+    b.check_ok(&e);
+}
+
+#[test]
+fn detects_figure_notes_without_origin() {
+    // notes があるのに origin が無い図は、スキーマ（dependentRequired）で拒否される
+    let (b, e) = setup();
+    edit_part(&b, &e, "005_s2.json", |v| f2(v)["notes"] = json!({"0": "a"}));
+    b.check_fails_because(&e, "origin の無い図に notes", "[スキーマ] 005_s2.json");
+}
+
 #[test]
 fn detects_malformed_figure_notes() {
     let cases: Vec<(&str, Breaker)> = vec![
@@ -449,8 +572,9 @@ fn detects_malformed_figure_notes() {
     ];
     for (why, f) in cases {
         let (b, e) = setup();
+        edit_part(&b, &e, "005_s2.json", |v| with_figure_origin(f2(v)));
         edit_part(&b, &e, "005_s2.json", f);
-        b.check_fails(&e, why);
+        check_fails_for_notes(&b, &e, why);
     }
 }
 
@@ -460,6 +584,7 @@ fn figure_notes_key_range_follows_text_length() {
     let (b, e) = setup();
     edit_part(&b, &e, "002_s1.json", |v| {
         let f = s1_children(v).iter_mut().find(|c| c["id"] == "f1").unwrap();
+        with_figure_origin(f);
         f["notes"] = json!({"1": "a"});
     });
     b.check_ok(&e);
@@ -467,7 +592,7 @@ fn figure_notes_key_range_follows_text_length() {
         let f = s1_children(v).iter_mut().find(|c| c["id"] == "f1").unwrap();
         f["notes"] = json!({"1": "a", "2": "b"});
     });
-    b.check_fails(&e, "f1 の notes のキー 2 が配列の範囲外");
+    check_fails_for_notes(&b, &e, "f1 の notes のキー 2 が配列の範囲外");
 }
 
 #[test]
@@ -483,7 +608,7 @@ fn retired_id_not_present_is_fine() {
 fn detects_edition_name_mismatch() {
     let (b, e) = setup();
     edit_index(&b, &e, |v| v["edition"]["name"] = json!("99_other"));
-    b.check_fails(&e, "edition.name がフォルダ名と違う");
+    b.check_fails_because(&e, "edition.name がフォルダ名と違う", "[edition]");
 }
 
 #[test]
@@ -491,7 +616,7 @@ fn detects_copied_edition_folder() {
     // フォルダをコピーして名前を変えただけの版は、edition.name が合わない
     let (b, e) = setup();
     copy_dir(&b.edition(&e), &b.edition("02_copy"));
-    b.check_fails("02_copy", "edition.name がフォルダ名と違う（コピーした版）");
+    b.check_fails_because("02_copy", "edition.name がフォルダ名と違う（コピーした版）", "[edition]");
 }
 
 #[test]
@@ -505,7 +630,7 @@ fn check_does_not_modify_edition() {
     assert!(b.snapshot(&e) == before, "check が版を書き換えた");
     edit_index(&b, &e, |v| v["edition"]["retired_ids"] = json!(["p2.1"]));
     let broken = b.snapshot(&e);
-    b.check_fails(&e, "retired_ids");
+    b.check_fails_because(&e, "retired_ids", "[retired_ids]");
     assert!(b.snapshot(&e) == broken, "check が壊れた版を書き換えた");
     assert!(b.snapshot(ORIGINAL) == before_original, "check が original を書き換えた");
 }

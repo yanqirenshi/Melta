@@ -152,7 +152,7 @@ impl Book {
     }
 
     /// `melta check` が失敗することを確かめる（パニックではなく、問題として出す）。
-    pub fn check_fails(&self, edition: &str, why: &str) {
+    pub fn check_fails(&self, edition: &str, why: &str) -> Run {
         let r = self.run("check", [edition]);
         assert!(
             !r.success(),
@@ -161,6 +161,21 @@ impl Book {
             r.stderr
         );
         r.not_panicked(why);
+        r
+    }
+
+    /// `melta check` が失敗し、しかも、ねらった理由で失敗したことを確かめる。
+    /// check は問題を 1 行ずつ「[分類] …」の形で出すので、`tag`（例: "[edition]"）を含む行があることを見る。
+    /// ほかの理由（たとえばスキーマ）で先に落ちているだけのテストを見逃さないため。
+    pub fn check_fails_because(&self, edition: &str, why: &str, tag: &str) -> Run {
+        let r = self.check_fails(edition, why);
+        assert!(
+            r.stdout.lines().chain(r.stderr.lines()).any(|l| l.contains(tag)),
+            "melta check は失敗したが、ねらった理由（{tag} の行）で失敗していない（{why}）\nstdout:\n{}\nstderr:\n{}",
+            r.stdout,
+            r.stderr
+        );
+        r
     }
 
     // -------------------------------------------------------- 版の読み書き
